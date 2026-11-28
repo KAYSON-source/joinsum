@@ -1,0 +1,103 @@
+import json
+import random
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from joinsum import InputError, audit, make_report, parse_amount
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class AuditTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.left = Path(temporary.name) / "left.csv"
+        self.right = Path(temporary.name) / "right.csv"
+
+    def test_demo(self):
+        totals, findings = audit(
+            ROOT / "examples/orders.csv", ROOT / "examples/customers.csv",
+            ["customer_id"], ["customer_id"], "amount"
+        )
+        report = make_report(totals, findings, 2, 10)
+        self.assertEqual(report["output_rows"], 8)
+        self.assertEqual(report["output_amount"], "763.00")
+        self.assertEqual(report["net_delta"], "230.50")
+        self.assertEqual(report["absolute_duplicated_amount"], "280.50")
+        self.assertEqual(report["unmatched_left_rows"], 1)
+        self.assertEqual(report["findings"][0]["left_line_samples"], [2, 4, 5])
+        self.assertEqual(report["findings"][0]["right_line_samples"], [2, 4])
+
+    def test_composite_bom_blank_keys_leading_zero_and_multiline(self):
+        self.left.write_text('\ufeffid,region,amount,note\n01,A,2.00,"line\nbreak"\n1,A,5,ok\n01,,8,ok\n')
+        self.right.write_text("key,area\n01,A\n\n01,A\n01,\n01,\n1,A\n")
+        totals, findings = audit(self.left, self.right, ["id", "region"], ["key", "area"], "amount")
+        self.assertEqual(totals["unmatched_left_rows"], 1)
+        self.assertEqual(totals["output_amount"], 1700)
+        self.assertEqual(findings[0].left.lines, [2])
+        self.assertEqual(findings[0].right.lines, [2, 4])
+
+    def test_random_cases_against_materialized_left_join(self):
+        randomizer = random.Random(38)
+        keys = ["A", "B", "C", ""]
+        for _ in range(50):
+            left = [(randomizer.choice(keys), randomizer.randrange(-5, 8)) for _ in range(20)]
+            right = randomizer.choices(keys, k=12)
+            self.left.write_text("id,amount\n" + "".join(f"{key},{amount}\n" for key, amount in left))
+            self.right.write_text("id\n" + "".join(f'"{key}"\n' for key in right))
+            materialized = [
+                amount for key, amount in left
+                for _ in ([item for item in right if key and item == key] or [None])
+            ]
+            totals, _ = audit(self.left, self.right, ["id"], ["id"], "amount", scale=0)
+            self.assertEqual((totals["output_rows"], totals["output_amount"]),
+                             (len(materialized), sum(materialized)))
+
+    def test_exact_large_decimal(self):
+        self.assertEqual(parse_amount("999999999999999999999999999999.01", 2, "", 1, ""),
+                         99999999999999999999999999999901)
+
+    def test_invalid_row_errors_with_line_location(self):
+        self.left.write_text("id,amount\nA,12\nB,1.001\n")
+        self.right.write_text("id\nA\n")
+        with self.assertRaisesRegex(InputError, r":3:.*2 fractional digits"):
+            audit(self.left, self.right, ["id"], ["id"], "amount")
+
+    def test_duplicate_headers_are_rejected(self):
+        self.left.write_text("id,id,amount\nA,A,12\n")
+        self.right.write_text("id\nA\n")
+        with self.assertRaisesRegex(InputError, "duplicate headers"):
+            audit(self.left, self.right, ["id"], ["id"], "amount")
+
+    def test_cli_duplicate_failure_even_when_net_change_is_zero(self):
+        self.left.write_text("id,amount\nA,12\nA,-12\n")
+        self.right.write_text("id\nA\nA\n")
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "joinsum.py"), str(self.left), str(self.right),
+             "--key", "id", "--amount", "amount", "--json", "--fail-on", "duplicate"],
+            capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, "")
+        report = json.loads(result.stdout)
+        self.assertEqual(report["net_delta"], "0.00")
+        self.assertEqual(report["absolute_duplicated_amount"], "24.00")
+
+    def test_cli_invalid_input_exits_without_partial_report(self):
+        self.left.write_text("id,amount\nA,12,extra\n")
+        self.right.write_text("id\nA\n")
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "joinsum.py"), str(self.left), str(self.right),
+             "--key", "id", "--amount", "amount", "--json"], capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("expected 2 fields, got 3", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

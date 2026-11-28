@@ -1,0 +1,230 @@
+"""Explain how a CSV left join changes the sum of a left-hand column."""
+
+import argparse
+import csv
+import json
+import re
+import sys
+from collections import Counter
+from dataclasses import dataclass, field
+
+VERSION = "0.1.0"
+AMOUNT = re.compile(r"([+-]?)([0-9]+)(?:\.([0-9]+))?")
+SAMPLE_LIMIT = 5
+
+
+class InputError(ValueError):
+    """The input cannot be audited under the documented rules."""
+
+
+@dataclass
+class Rows:
+    count: int = 0
+    lines: list = field(default_factory=list)
+
+    def add(self, line):
+        self.count += 1
+        if len(self.lines) < SAMPLE_LIMIT:
+            self.lines.append(line)
+
+
+@dataclass
+class Finding:
+    key: tuple
+    left: Rows = field(default_factory=Rows)
+    right: Rows = field(default_factory=Rows)
+    extra_rows: int = 0
+    net: int = 0
+    absolute: int = 0
+
+
+def read_csv(path, required, delimiter):
+    """Yield each record with its starting physical line and field values."""
+    try:
+        with open(path, encoding="utf-8-sig", newline="") as stream:
+            reader = csv.reader(stream, delimiter=delimiter, strict=True)
+            line = 1
+            try:
+                header = next(reader, [])
+                if not header or any(not name.strip() for name in header):
+                    raise InputError(f"{str(path)!r}: row 1 must contain nonblank headers")
+                duplicates = [name for name, count in Counter(header).items() if count > 1]
+                if duplicates:
+                    raise InputError(f"{str(path)!r}: duplicate headers: {duplicates!r}")
+                missing = [name for name in required if name not in header]
+                if missing:
+                    raise InputError(f"{str(path)!r}: missing columns: {missing!r}")
+                indices = [header.index(name) for name in required]
+                while True:
+                    line = reader.line_num + 1
+                    row = next(reader, None)
+                    if row is None:
+                        break
+                    if not row:
+                        continue
+                    if len(row) != len(header):
+                        raise InputError(
+                            f"{str(path)!r}:{line}: expected {len(header)} fields, got {len(row)}"
+                        )
+                    yield line, tuple(row[index] for index in indices)
+            except csv.Error as exc:
+                raise InputError(f"{str(path)!r}:{line}: {exc}") from exc
+    except (OSError, UnicodeError) as exc:
+        raise InputError(f"{str(path)!r}: {exc}") from exc
+
+
+def parse_amount(value, scale, path, line, column):
+    match = AMOUNT.fullmatch(value.strip())
+    if match:
+        sign, whole, fraction = match.groups()
+        fraction = fraction or ""
+        if len(whole) <= 30 and len(fraction) <= scale:
+            units = int(whole + fraction.ljust(scale, "0"))
+            return -units if sign == "-" else units
+    raise InputError(
+        f"{str(path)!r}:{line}: {column!r} expects a decimal with up to "
+        f"30 integer digits and {scale} fractional digits"
+    )
+
+
+def money(units, scale):
+    sign = "-" if units < 0 else ""
+    digits = str(abs(units)).zfill(scale + 1)
+    return f"{sign}{digits[:-scale]}.{digits[-scale:]}" if scale else sign + digits
+
+
+def audit(left_path, right_path, left_keys, right_keys, amount_column, scale=2, delimiter=","):
+    right_index = {}
+    for line, key in read_csv(right_path, right_keys, delimiter):
+        if all(key):
+            right_index.setdefault(key, Rows()).add(line)
+
+    totals = Counter()
+    findings = {}
+    for line, fields in read_csv(left_path, [*left_keys, amount_column], delimiter):
+        key, value = fields[:-1], fields[-1]
+        amount = parse_amount(value, scale, left_path, line, amount_column)
+        totals["left_rows"] += 1
+        totals["left_amount"] += amount
+        right = right_index.get(key)
+        if right is None:
+            totals["unmatched_left_rows"] += 1
+            continue
+        extra = right.count - 1
+        if extra == 0:
+            continue
+        finding = findings.get(key)
+        if finding is None:
+            finding = findings[key] = Finding(key, right=right)
+        finding.left.add(line)
+        finding.extra_rows += extra
+        finding.net += amount * extra
+        finding.absolute += abs(amount) * extra
+        totals["extra_rows"] += extra
+        totals["net_delta"] += amount * extra
+        totals["absolute_duplicated_amount"] += abs(amount) * extra
+
+    totals["output_rows"] = totals["left_rows"] + totals["extra_rows"]
+    totals["output_amount"] = totals["left_amount"] + totals["net_delta"]
+    ordered = sorted(findings.values(), key=lambda item: (-item.absolute, -item.extra_rows, item.key))
+    return totals, ordered
+
+
+def make_report(totals, findings, scale, top):
+    report = {
+        "left_rows": totals["left_rows"],
+        "output_rows": totals["output_rows"],
+        "extra_rows": totals["extra_rows"],
+        "unmatched_left_rows": totals["unmatched_left_rows"],
+        "duplicate_match_keys": len(findings),
+    }
+    for key in ("left_amount", "output_amount", "net_delta", "absolute_duplicated_amount"):
+        report[key] = money(totals[key], scale)
+    report["findings"] = [
+        {
+            "key": item.key,
+            "left_matches": item.left.count,
+            "right_matches": item.right.count,
+            "extra_rows": item.extra_rows,
+            "net_delta": money(item.net, scale),
+            "absolute_duplicated_amount": money(item.absolute, scale),
+            "left_line_samples": item.left.lines,
+            "right_line_samples": item.right.lines,
+        }
+        for item in findings[:top]
+    ]
+    return report
+
+
+def print_report(report):
+    print(f"Before join:         {report['left_rows']:>12,} rows  |  {report['left_amount']}")
+    print(f"After left join:     {report['output_rows']:>12,} rows  |  {report['output_amount']}")
+    print(f"Duplicated:          {report['extra_rows']:>12,} rows  |  {report['net_delta']} net change")
+    print(f"Absolute duplicated amount: {report['absolute_duplicated_amount']}")
+    print(f"Unmatched left rows (retained): {report['unmatched_left_rows']:,}")
+
+    if report["duplicate_match_keys"]:
+        shown = len(report["findings"])
+        print(f"\nDuplicate match keys: {report['duplicate_match_keys']:,} (showing {shown})")
+    for item in report["findings"]:
+        key = json.dumps(item["key"], ensure_ascii=True)
+        left_lines = ", ".join(map(str, item["left_line_samples"]))
+        right_lines = ", ".join(map(str, item["right_line_samples"]))
+        print(f"  {key}  +{item['extra_rows']:,} rows  |  {item['net_delta']} net change")
+        print(
+            f"    Left lines: {left_lines} ({item['left_matches']:,} matches)  "
+            f"|  Right lines: {right_lines} ({item['right_matches']:,} matches)"
+        )
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("left", help="CSV with the amount column")
+    parser.add_argument("right", help="CSV to join onto the left table")
+    parser.add_argument("--key", action="append", help="shared join column; repeat for composite keys")
+    parser.add_argument("--left-key", action="append", help="left join column; pair with --right-key")
+    parser.add_argument("--right-key", action="append", help="right join column; pair with --left-key")
+    parser.add_argument("--amount", required=True, help="numeric column on the left to sum")
+    parser.add_argument("--scale", type=int, choices=range(7), default=2, help="decimal places (default: 2)")
+    parser.add_argument("--delimiter", choices=("comma", "tab", "semicolon"), default="comma")
+    parser.add_argument("--top", type=int, default=10, help="maximum duplicate keys to show (default: 10)")
+    parser.add_argument("--json", action="store_true", help="print a JSON report")
+    parser.add_argument(
+        "--fail-on", action="append", choices=("duplicate", "unmatched"), default=[],
+        help="exit 1 after reporting the named condition; may be repeated",
+    )
+    parser.add_argument("--version", action="version", version=f"JoinSum {VERSION}")
+    args = parser.parse_args(argv)
+
+    if args.key and (args.left_key or args.right_key):
+        parser.error("use --key or pair --left-key with --right-key")
+    left_keys, right_keys = (args.key, args.key) if args.key else (args.left_key, args.right_key)
+    if not left_keys or not right_keys or len(left_keys) != len(right_keys):
+        parser.error("provide --key or an equal number of --left-key and --right-key arguments")
+    if len(set(left_keys)) != len(left_keys) or len(set(right_keys)) != len(right_keys):
+        parser.error("each join column must appear once per side")
+    if args.top < 0:
+        parser.error("--top must be nonnegative")
+
+    delimiter = {"comma": ",", "tab": "\t", "semicolon": ";"}[args.delimiter]
+    try:
+        totals, findings = audit(
+            args.left, args.right, left_keys, right_keys, args.amount, args.scale, delimiter
+        )
+    except InputError as exc:
+        print(f"joinsum: {exc}", file=sys.stderr)
+        return 2
+
+    report = make_report(totals, findings, args.scale, args.top)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print_report(report)
+    return int(
+        ("duplicate" in args.fail_on and bool(findings))
+        or ("unmatched" in args.fail_on and totals["unmatched_left_rows"] > 0)
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())
