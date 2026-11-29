@@ -1,8 +1,8 @@
 # JoinSum
 
-**Find out which CSV join keys changed your total, and trace them back to the source rows.**
+**Find out why a CSV join changed your total, and trace the change back to the source rows.**
 
-Joining orders to a customer export can silently count an order twice when a customer ID appears twice. JoinSum predicts the result of a left join, measures the impact on a numeric column, and tells you where to look.
+Joining orders to a customer export can silently count an order twice or drop it entirely. JoinSum predicts the result of a left or inner join, measures the impact on a numeric column, and tells you where to look.
 
 [简体中文](README.zh-CN.md) · Python 3.9+ · No third-party dependencies
 
@@ -30,6 +30,16 @@ Duplicate match keys: 1 (showing 1)
 
 Here the two right-side matches for `C104` copy each of its three orders once, including a refund. Net change is the signed change in the total. Absolute duplicated amount adds the magnitudes of the duplicated values, so refunds cannot hide the activity.
 
+## Audit an inner join
+
+```sh
+python3 joinsum.py examples/orders.csv examples/customers.csv --key customer_id --amount amount --join inner
+```
+
+The inner join yields 7 rows totaling 701.00. Duplicate matches add 230.50, while the unmatched order for `C999` drops 62.00 from left line 6. The net change is 168.50. The report shows both effects even when they cancel out.
+
+With `--json`, `net_delta` is the total change. For an inner join, subtract the signed `dropped_left_amount` from `duplicate_net_delta` to get that total. A dropped refund has a negative amount and therefore increases the output total when removed. `dropped_findings` lists the affected keys and sample left-side line numbers. `--join left` is the default and uses the original JSON fields.
+
 ## Use it on your files
 
 ```sh
@@ -43,15 +53,15 @@ python3 joinsum.py orders.csv customers.csv \
 ```
 
 - Use `--delimiter tab` or `--delimiter semicolon` if both exports use that delimiter. Use `--scale 0` for integers or set up to six fractional digits.
-- Use `--top N` to control the number of duplicate keys shown. Keys are ranked by absolute duplicated amount and then extra rows. The report samples up to five starting file lines per side and key.
+- Use `--top N` to control how many duplicate keys and how many dropped keys are shown. Each list is ranked by absolute amount affected, then by affected row count. The report samples up to five starting file lines per side and key.
 - `--fail-on duplicate` checks for duplicated **matches**, including ones with zero financial impact. `--fail-on unmatched` checks for unmatched left rows. Repeat the option to check both.
 - Exit codes are `0` for a completed audit with no requested failures, `1` when a requested condition is found, and `2` for invalid input or usage. JSON amounts are fixed-point strings.
 
 ## What it calculates
 
-JoinSum uses the first row as the header and reads UTF-8 files, including files with a BOM. Keys use exact, case-sensitive text equality, so `001` and `1` remain distinct. Empty key components never match. Unmatched left rows stay in the result once. Amounts are signed decimal numbers such as `-25.00`, with no currency symbols, grouping separators, or implicit rounding. All calculations use integer arithmetic at the selected scale.
+JoinSum uses the first row as the header and reads UTF-8 files, including files with a BOM. Keys use exact, case-sensitive text equality, so `001` and `1` remain distinct. Empty key components never match. A left join keeps unmatched left rows once, and an inner join drops them. Amounts are signed decimal numbers such as `-25.00`, with no currency symbols, grouping separators, or implicit rounding. All calculations use integer arithmetic at the selected scale.
 
-The tool reads both files locally and does not materialize the joined table. It keeps unique right-hand keys and duplicate match findings in memory. It audits left joins only. If you share a report, remember that it includes sample source line numbers and the displayed join-key values.
+The tool reads both files locally and computes totals from key counts. It keeps unique right-hand keys and duplicate match findings in memory, plus unmatched left keys in inner mode. Reports include sample source line numbers and the displayed join-key values.
 
 ## Tests
 

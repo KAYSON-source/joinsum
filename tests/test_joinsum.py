@@ -41,7 +41,7 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(findings[0].left.lines, [2])
         self.assertEqual(findings[0].right.lines, [2, 4])
 
-    def test_random_cases_against_materialized_left_join(self):
+    def test_random_cases_against_materialized_joins(self):
         randomizer = random.Random(38)
         keys = ["A", "B", "C", ""]
         for _ in range(50):
@@ -49,13 +49,52 @@ class AuditTests(unittest.TestCase):
             right = randomizer.choices(keys, k=12)
             self.left.write_text("id,amount\n" + "".join(f"{key},{amount}\n" for key, amount in left))
             self.right.write_text("id\n" + "".join(f'"{key}"\n' for key in right))
-            materialized = [
-                amount for key, amount in left
-                for _ in ([item for item in right if key and item == key] or [None])
-            ]
-            totals, _ = audit(self.left, self.right, ["id"], ["id"], "amount", scale=0)
-            self.assertEqual((totals["output_rows"], totals["output_amount"]),
-                             (len(materialized), sum(materialized)))
+            matched = [amount for key, amount in left for item in right if key and item == key]
+            dropped = [amount for key, amount in left if not key or key not in right]
+            for join, materialized in (("left", matched + dropped), ("inner", matched)):
+                totals, _ = audit(self.left, self.right, ["id"], ["id"], "amount", scale=0, join=join)
+                self.assertEqual((totals["output_rows"], totals["output_amount"]),
+                                 (len(materialized), sum(materialized)))
+                self.assertEqual(totals["net_delta"], sum(materialized) - sum(amount for _, amount in left))
+
+    def test_inner_cli_reports_offsetting_changes_and_source_lines(self):
+        self.left.write_text('id,amount,note\nA,10,"two\nlines"\nB,10,missing\n')
+        self.right.write_text("id\nA\nA\n")
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "joinsum.py"), str(self.left), str(self.right),
+             "--key", "id", "--amount", "amount", "--join", "inner",
+             "--json", "--fail-on", "unmatched"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, "")
+        report = json.loads(result.stdout)
+        self.assertEqual(report["join_type"], "inner")
+        self.assertEqual(report["output_rows"], 2)
+        self.assertEqual(report["output_amount"], "20.00")
+        self.assertEqual(report["net_delta"], "0.00")
+        self.assertEqual(report["duplicate_net_delta"], "10.00")
+        self.assertEqual(report["dropped_left_amount"], "10.00")
+        self.assertEqual(report["findings"][0]["left_line_samples"], [2])
+        self.assertEqual(report["dropped_findings"][0]["left_line_samples"], [4])
+
+    def test_inner_unmatched_rows_do_not_trigger_duplicate_guard(self):
+        self.left.write_text("id,amount\nA,-12\nB,4\n")
+        self.right.write_text("id\n")
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "joinsum.py"), str(self.left), str(self.right),
+             "--key", "id", "--amount", "amount", "--join", "inner",
+             "--top", "1", "--json", "--fail-on", "duplicate"],
+            capture_output=True, text=True, check=True,
+        )
+        report = json.loads(result.stdout)
+        self.assertEqual(report["output_rows"], 0)
+        self.assertEqual(report["net_delta"], "8.00")
+        self.assertEqual(report["dropped_left_amount"], "-8.00")
+        self.assertEqual(report["absolute_dropped_left_amount"], "16.00")
+        self.assertEqual(report["duplicate_match_keys"], 0)
+        self.assertEqual(report["dropped_left_keys"], 2)
+        self.assertEqual([item["key"] for item in report["dropped_findings"]], [["A"]])
 
     def test_exact_large_decimal(self):
         self.assertEqual(parse_amount("999999999999999999999999999999.01", 2, "", 1, ""),

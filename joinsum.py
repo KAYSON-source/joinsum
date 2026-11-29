@@ -1,4 +1,4 @@
-"""Explain how a CSV left join changes the sum of a left-hand column."""
+"""Explain how a CSV left or inner join changes the sum of a left-hand column."""
 
 import argparse
 import csv
@@ -8,7 +8,7 @@ import sys
 from collections import Counter
 from dataclasses import dataclass, field
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 AMOUNT = re.compile(r"([+-]?)([0-9]+)(?:\.([0-9]+))?")
 SAMPLE_LIMIT = 5
 
@@ -93,7 +93,9 @@ def money(units, scale):
     return f"{sign}{digits[:-scale]}.{digits[-scale:]}" if scale else sign + digits
 
 
-def audit(left_path, right_path, left_keys, right_keys, amount_column, scale=2, delimiter=","):
+def audit(
+    left_path, right_path, left_keys, right_keys, amount_column, scale=2, delimiter=",", *, join="left"
+):
     right_index = {}
     for line, key in read_csv(right_path, right_keys, delimiter):
         if all(key):
@@ -109,6 +111,15 @@ def audit(left_path, right_path, left_keys, right_keys, amount_column, scale=2, 
         right = right_index.get(key)
         if right is None:
             totals["unmatched_left_rows"] += 1
+            if join == "inner":
+                dropped = findings.get(key)
+                if dropped is None:
+                    dropped = findings[key] = Finding(key)
+                dropped.left.add(line)
+                dropped.net += amount
+                dropped.absolute += abs(amount)
+                totals["dropped_left_amount"] += amount
+                totals["absolute_dropped_left_amount"] += abs(amount)
             continue
         extra = right.count - 1
         if extra == 0:
@@ -125,18 +136,26 @@ def audit(left_path, right_path, left_keys, right_keys, amount_column, scale=2, 
         totals["absolute_duplicated_amount"] += abs(amount) * extra
 
     totals["output_rows"] = totals["left_rows"] + totals["extra_rows"]
+    if join == "inner":
+        totals["duplicate_net_delta"] = totals["net_delta"]
+        totals["output_rows"] -= totals["unmatched_left_rows"]
+        totals["net_delta"] -= totals["dropped_left_amount"]
     totals["output_amount"] = totals["left_amount"] + totals["net_delta"]
-    ordered = sorted(findings.values(), key=lambda item: (-item.absolute, -item.extra_rows, item.key))
+    ordered = sorted(
+        findings.values(),
+        key=lambda item: (-item.absolute, -(item.extra_rows or item.left.count), item.key),
+    )
     return totals, ordered
 
 
-def make_report(totals, findings, scale, top):
+def make_report(totals, findings, scale, top, *, join="left"):
+    duplicates = [item for item in findings if item.right.count]
     report = {
         "left_rows": totals["left_rows"],
         "output_rows": totals["output_rows"],
         "extra_rows": totals["extra_rows"],
         "unmatched_left_rows": totals["unmatched_left_rows"],
-        "duplicate_match_keys": len(findings),
+        "duplicate_match_keys": len(duplicates),
     }
     for key in ("left_amount", "output_amount", "net_delta", "absolute_duplicated_amount"):
         report[key] = money(totals[key], scale)
@@ -151,17 +170,44 @@ def make_report(totals, findings, scale, top):
             "left_line_samples": item.left.lines,
             "right_line_samples": item.right.lines,
         }
-        for item in findings[:top]
+        for item in duplicates[:top]
     ]
+    if join == "inner":
+        dropped = [item for item in findings if not item.right.count]
+        report.update(
+            join_type=join,
+            duplicate_net_delta=money(totals["duplicate_net_delta"], scale),
+            dropped_left_amount=money(totals["dropped_left_amount"], scale),
+            absolute_dropped_left_amount=money(totals["absolute_dropped_left_amount"], scale),
+            dropped_left_keys=len(dropped),
+            dropped_findings=[
+                {
+                    "key": item.key,
+                    "dropped_rows": item.left.count,
+                    "dropped_amount": money(item.net, scale),
+                    "absolute_dropped_amount": money(item.absolute, scale),
+                    "left_line_samples": item.left.lines,
+                }
+                for item in dropped[:top]
+            ],
+        )
     return report
 
 
 def print_report(report):
+    join = report.get("join_type", "left")
+    duplicate_delta = report.get("duplicate_net_delta", report["net_delta"])
     print(f"Before join:         {report['left_rows']:>12,} rows  |  {report['left_amount']}")
-    print(f"After left join:     {report['output_rows']:>12,} rows  |  {report['output_amount']}")
-    print(f"Duplicated:          {report['extra_rows']:>12,} rows  |  {report['net_delta']} net change")
+    output_label = f"After {join} join:"
+    print(f"{output_label:<21}{report['output_rows']:>12,} rows  |  {report['output_amount']}")
+    print(f"Duplicated:          {report['extra_rows']:>12,} rows  |  {duplicate_delta} net change")
     print(f"Absolute duplicated amount: {report['absolute_duplicated_amount']}")
-    print(f"Unmatched left rows (retained): {report['unmatched_left_rows']:,}")
+    if join == "inner":
+        print(f"Dropped:             {report['unmatched_left_rows']:>12,} rows  |  {report['dropped_left_amount']} removed")
+        print(f"Absolute dropped amount: {report['absolute_dropped_left_amount']}")
+        print(f"Net change in total: {report['net_delta']}")
+    else:
+        print(f"Unmatched left rows (retained): {report['unmatched_left_rows']:,}")
 
     if report["duplicate_match_keys"]:
         shown = len(report["findings"])
@@ -176,6 +222,15 @@ def print_report(report):
             f"|  Right lines: {right_lines} ({item['right_matches']:,} matches)"
         )
 
+    if report.get("dropped_left_keys"):
+        shown = len(report["dropped_findings"])
+        print(f"\nDropped left keys: {report['dropped_left_keys']:,} (showing {shown})")
+        for item in report["dropped_findings"]:
+            key = json.dumps(item["key"], ensure_ascii=True)
+            left_lines = ", ".join(map(str, item["left_line_samples"]))
+            print(f"  {key}  -{item['dropped_rows']:,} rows  |  {item['dropped_amount']} removed")
+            print(f"    Left lines: {left_lines}")
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
@@ -185,9 +240,10 @@ def main(argv=None):
     parser.add_argument("--left-key", action="append", help="left join column; pair with --right-key")
     parser.add_argument("--right-key", action="append", help="right join column; pair with --left-key")
     parser.add_argument("--amount", required=True, help="numeric column on the left to sum")
+    parser.add_argument("--join", choices=("left", "inner"), default="left", help="join type (default: left)")
     parser.add_argument("--scale", type=int, choices=range(7), default=2, help="decimal places (default: 2)")
     parser.add_argument("--delimiter", choices=("comma", "tab", "semicolon"), default="comma")
-    parser.add_argument("--top", type=int, default=10, help="maximum duplicate keys to show (default: 10)")
+    parser.add_argument("--top", type=int, default=10, help="maximum keys to show per finding type (default: 10)")
     parser.add_argument("--json", action="store_true", help="print a JSON report")
     parser.add_argument(
         "--fail-on", action="append", choices=("duplicate", "unmatched"), default=[],
@@ -209,19 +265,19 @@ def main(argv=None):
     delimiter = {"comma": ",", "tab": "\t", "semicolon": ";"}[args.delimiter]
     try:
         totals, findings = audit(
-            args.left, args.right, left_keys, right_keys, args.amount, args.scale, delimiter
+            args.left, args.right, left_keys, right_keys, args.amount, args.scale, delimiter, join=args.join
         )
     except InputError as exc:
         print(f"joinsum: {exc}", file=sys.stderr)
         return 2
 
-    report = make_report(totals, findings, args.scale, args.top)
+    report = make_report(totals, findings, args.scale, args.top, join=args.join)
     if args.json:
         print(json.dumps(report, indent=2))
     else:
         print_report(report)
     return int(
-        ("duplicate" in args.fail_on and bool(findings))
+        ("duplicate" in args.fail_on and report["duplicate_match_keys"] > 0)
         or ("unmatched" in args.fail_on and totals["unmatched_left_rows"] > 0)
     )
 
