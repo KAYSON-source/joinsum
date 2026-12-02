@@ -8,7 +8,7 @@ import sys
 from collections import Counter
 from dataclasses import dataclass, field
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 AMOUNT = re.compile(r"([+-]?)([0-9]+)(?:\.([0-9]+))?")
 SAMPLE_LIMIT = 5
 

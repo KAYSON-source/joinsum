@@ -4,7 +4,19 @@
 
 Joining orders to a customer export can silently count an order twice or drop it entirely. JoinSum predicts the result of a left or inner join, measures the impact on a numeric column, and tells you where to look.
 
-[简体中文](README.zh-CN.md) · Python 3.9+ · No third-party dependencies
+[简体中文](README.zh-CN.md) · Python 3.9+ · No third-party runtime dependencies
+
+## Install the command
+
+Download the `.whl` file from the [GitHub release](https://github.com/KAYSON-source/joinsum/releases/tag/v0.2.1) and run these commands in its download directory:
+
+```sh
+python3 -m pip install ./joinsum-0.2.1-py3-none-any.whl
+joinsum --version
+joinsum orders.csv customers.csv --key customer_id --amount amount
+```
+
+Use an activated virtual environment if your system Python is managed by your OS. Windows users can use `py -3 -m pip` in place of `python3 -m pip`. From a source checkout, run `python3 -m pip install .` to build and install locally.
 
 ## Try it
 

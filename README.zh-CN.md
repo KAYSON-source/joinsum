@@ -2,7 +2,19 @@
 
 JoinSum 检查 CSV 左连接或内连接是否会重复计入金额或丢弃记录，并把问题定位到原文件行号。适用于核对订单、退款和报表导出。
 
-[English](README.md) · Python 3.9+ · 无第三方依赖
+[English](README.md) · Python 3.9+ · 无第三方运行时依赖
+
+## 安装命令
+
+从 [GitHub 发布页](https://github.com/KAYSON-source/joinsum/releases/tag/v0.2.1) 下载 `.whl` 文件，在下载目录运行以下命令。安装后可以在任意目录运行 `joinsum`。
+
+```sh
+python3 -m pip install ./joinsum-0.2.1-py3-none-any.whl
+joinsum --version
+joinsum orders.csv customers.csv --key customer_id --amount amount
+```
+
+如果系统管理 Python 环境，请先创建并激活虚拟环境。Windows 上可用 `py -3 -m pip` 代替 `python3 -m pip`。如果已经克隆了源码，也可以在仓库根目录执行 `python3 -m pip install .`。
 
 ## 跑个例子
 
