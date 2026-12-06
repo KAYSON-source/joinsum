@@ -8,10 +8,10 @@ Joining orders to a customer export can silently count an order twice or drop it
 
 ## Install the command
 
-Download the `.whl` file from the [GitHub release](https://github.com/KAYSON-source/joinsum/releases/tag/v0.2.1) and run these commands in its download directory:
+Download the `.whl` file from the [GitHub release](https://github.com/KAYSON-source/joinsum/releases/tag/v0.3.0) and run these commands in its download directory:
 
 ```sh
-python3 -m pip install ./joinsum-0.2.1-py3-none-any.whl
+python3 -m pip install ./joinsum-0.3.0-py3-none-any.whl
 joinsum --version
 joinsum orders.csv customers.csv --key customer_id --amount amount
 ```
@@ -64,14 +64,25 @@ python3 joinsum.py orders.csv customers.csv \
   --key customer_id --key region --amount amount --json
 ```
 
-- Use `--delimiter tab` or `--delimiter semicolon` if both exports use that delimiter. Use `--scale 0` for integers or set up to six fractional digits.
+- Use `--scale 0` for integers or set up to six fractional digits.
 - Use `--top N` to control how many duplicate keys and how many dropped keys are shown. Each list is ranked by absolute amount affected, then by affected row count. The report samples up to five starting file lines per side and key.
 - `--fail-on duplicate` checks for duplicated **matches**, including ones with zero financial impact. `--fail-on unmatched` checks for unmatched left rows. Repeat the option to check both.
 - Exit codes are `0` for a completed audit with no requested failures, `1` when a requested condition is found, and `2` for invalid input or usage. JSON amounts are fixed-point strings.
 
+## Join files with different export formats
+
+```sh
+joinsum orders.csv customers.csv --key customer_id --amount amount \
+  --left-encoding gb18030 --left-delimiter semicolon
+```
+
+This reads a GB18030, semicolon-separated left file and a UTF-8, comma-separated right file. Set a common format with `--encoding` and `--delimiter`, or override either option for one file with the corresponding `--left-*` or `--right-*` flag.
+
+Supported encodings are `utf-8` (default, with optional BOM), `utf-16` (with BOM), `gb18030`, and `cp1252`. Supported delimiters are `comma` (default), `tab`, and `semicolon`. Use the encoding and delimiter supplied by each exporter.
+
 ## What it calculates
 
-JoinSum uses the first row as the header and reads UTF-8 files, including files with a BOM. Keys use exact, case-sensitive text equality, so `001` and `1` remain distinct. Empty key components never match. A left join keeps unmatched left rows once, and an inner join drops them. Amounts are signed decimal numbers such as `-25.00`, with no currency symbols, grouping separators, or implicit rounding. All calculations use integer arithmetic at the selected scale.
+JoinSum uses the first row as the header. Keys use exact, case-sensitive text equality, so `001` and `1` remain distinct. Empty key components never match. A left join keeps unmatched left rows once, and an inner join drops them. Amounts are signed decimal numbers such as `-25.00`, with a period as the decimal separator and no currency symbols, grouping separators, or implicit rounding. All calculations use integer arithmetic at the selected scale.
 
 The tool reads both files locally and computes totals from key counts. It keeps unique right-hand keys and duplicate match findings in memory, plus unmatched left keys in inner mode. Reports include sample source line numbers and the displayed join-key values.
 

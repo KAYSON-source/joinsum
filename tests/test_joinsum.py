@@ -96,6 +96,45 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(report["dropped_left_keys"], 2)
         self.assertEqual([item["key"] for item in report["dropped_findings"]], [["A"]])
 
+    def test_cli_mixed_encodings_and_delimiters(self):
+        self.left.write_bytes('id;amount;note\r\n北京;2.50;"two\r\nlines"\r\n上海;4.00;ok\r\n'.encode("gb18030"))
+        self.right.write_bytes("key\tname\r\n北京\tFirst\r\n北京\tSecond\r\n".encode("utf-16"))
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "joinsum.py"), str(self.left), str(self.right),
+             "--left-key", "id", "--right-key", "key", "--amount", "amount",
+             "--delimiter", "tab", "--left-delimiter", "semicolon",
+             "--encoding", "gb18030", "--right-encoding", "utf-16", "--join", "inner", "--json"],
+            capture_output=True, text=True, check=True,
+        )
+        report = json.loads(result.stdout)
+        self.assertEqual(report["output_amount"], "5.00")
+        self.assertEqual(report["findings"][0]["key"], ["北京"])
+        self.assertEqual(report["findings"][0]["right_line_samples"], [2, 3])
+        self.assertEqual(report["dropped_findings"][0]["left_line_samples"], [4])
+
+    def test_cli_shared_encoding_and_right_delimiter_override(self):
+        self.left.write_bytes("id,amount\nCafé,2\n".encode("cp1252"))
+        self.right.write_bytes("id;name\nCafé;Café\nCafé;Autre\n".encode("cp1252"))
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "joinsum.py"), str(self.left), str(self.right),
+             "--key", "id", "--amount", "amount", "--encoding", "cp1252",
+             "--right-delimiter", "semicolon", "--json"],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(json.loads(result.stdout)["net_delta"], "2.00")
+
+    def test_cli_reports_file_and_encoding_on_decode_error(self):
+        self.left.write_bytes(b"id,amount\nA,12\n")
+        self.right.write_bytes(b"id\n\xff\n")
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "joinsum.py"), str(self.left), str(self.right),
+             "--key", "id", "--amount", "amount", "--json"], capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn(str(self.right), result.stderr)
+        self.assertIn("cannot decode file as utf-8", result.stderr)
+
     def test_exact_large_decimal(self):
         self.assertEqual(parse_amount("999999999999999999999999999999.01", 2, "", 1, ""),
                          99999999999999999999999999999901)

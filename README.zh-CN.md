@@ -6,10 +6,10 @@ JoinSum 检查 CSV 左连接或内连接是否会重复计入金额或丢弃记�
 
 ## 安装命令
 
-从 [GitHub 发布页](https://github.com/KAYSON-source/joinsum/releases/tag/v0.2.1) 下载 `.whl` 文件，在下载目录运行以下命令。安装后可以在任意目录运行 `joinsum`。
+从 [GitHub 发布页](https://github.com/KAYSON-source/joinsum/releases/tag/v0.3.0) 下载 `.whl` 文件，在下载目录运行以下命令。安装后可以在任意目录运行 `joinsum`。
 
 ```sh
-python3 -m pip install ./joinsum-0.2.1-py3-none-any.whl
+python3 -m pip install ./joinsum-0.3.0-py3-none-any.whl
 joinsum --version
 joinsum orders.csv customers.csv --key customer_id --amount amount
 ```
@@ -46,7 +46,17 @@ python3 joinsum.py 订单.csv 客户.csv --left-key 客户编号 --right-key 编
 
 - 同名关联列用 `--key`，组合键重复传入对应参数。
 - `--json` 输出 JSON。加 `--fail-on duplicate` 可在存在重复匹配时让命令返回退出码 1，加 `--fail-on unmatched` 可检查左表未匹配记录。
-- 支持 UTF-8（含 BOM）、逗号、制表符和分号分隔。两个文件使用同一种分隔符。
 - 关联值按原文匹配，保留前导零、空格和大小写。空键不匹配。默认左连接保留未匹配的左表行，内连接丢弃这些行。
-- 金额不含货币符号和千位分隔符。默认最多两位小数，可用 `--scale` 改为 0–6 位。
+- 金额以点号作为小数分隔符，不含货币符号和千位分隔符。默认最多两位小数，可用 `--scale` 改为 0–6 位。
 - 文件在本地读取，报告会显示部分关联键值和行号。内存占用随右表唯一键和匹配问题数量增长，内连接还会记录未匹配的左表键。
+
+## 核对不同格式的导出文件
+
+```sh
+joinsum 订单.csv 客户.csv --key 客户编号 --amount 实付金额 \
+  --left-encoding gb18030 --left-delimiter semicolon
+```
+
+这条命令读取 GB18030 编码、分号分隔的订单表，以及默认的 UTF-8 编码、逗号分隔的客户表。可用 `--encoding` 和 `--delimiter` 设置两边的共同格式，用 `--left-*` 或 `--right-*` 单独指定一边。
+
+支持 `utf-8`（默认，可带 BOM）、`utf-16`（带 BOM）、`gb18030` 和 `cp1252`。分隔符可选 `comma`（逗号，默认）、`tab`（制表符）和 `semicolon`（分号）。

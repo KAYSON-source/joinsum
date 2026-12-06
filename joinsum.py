@@ -8,9 +8,11 @@ import sys
 from collections import Counter
 from dataclasses import dataclass, field
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 AMOUNT = re.compile(r"([+-]?)([0-9]+)(?:\.([0-9]+))?")
 SAMPLE_LIMIT = 5
+DELIMITERS = {"comma": ",", "tab": "\t", "semicolon": ";"}
+ENCODINGS = {"utf-8": "utf-8-sig", "utf-16": "utf-16", "gb18030": "gb18030", "cp1252": "cp1252"}
 
 
 class InputError(ValueError):
@@ -38,10 +40,10 @@ class Finding:
     absolute: int = 0
 
 
-def read_csv(path, required, delimiter):
+def read_csv(path, required, delimiter, encoding="utf-8"):
     """Yield each record with its starting physical line and field values."""
     try:
-        with open(path, encoding="utf-8-sig", newline="") as stream:
+        with open(path, encoding=ENCODINGS[encoding], newline="") as stream:
             reader = csv.reader(stream, delimiter=delimiter, strict=True)
             line = 1
             try:
@@ -69,7 +71,9 @@ def read_csv(path, required, delimiter):
                     yield line, tuple(row[index] for index in indices)
             except csv.Error as exc:
                 raise InputError(f"{str(path)!r}:{line}: {exc}") from exc
-    except (OSError, UnicodeError) as exc:
+    except UnicodeError as exc:
+        raise InputError(f"{str(path)!r}: cannot decode file as {encoding}: {exc}") from exc
+    except OSError as exc:
         raise InputError(f"{str(path)!r}: {exc}") from exc
 
 
@@ -94,16 +98,18 @@ def money(units, scale):
 
 
 def audit(
-    left_path, right_path, left_keys, right_keys, amount_column, scale=2, delimiter=",", *, join="left"
+    left_path, right_path, left_keys, right_keys, amount_column, scale=2, delimiter=",", *,
+    join="left", left_delimiter=None, right_delimiter=None, left_encoding="utf-8", right_encoding="utf-8",
 ):
     right_index = {}
-    for line, key in read_csv(right_path, right_keys, delimiter):
+    for line, key in read_csv(right_path, right_keys, right_delimiter or delimiter, right_encoding):
         if all(key):
             right_index.setdefault(key, Rows()).add(line)
 
     totals = Counter()
     findings = {}
-    for line, fields in read_csv(left_path, [*left_keys, amount_column], delimiter):
+    left_columns = [*left_keys, amount_column]
+    for line, fields in read_csv(left_path, left_columns, left_delimiter or delimiter, left_encoding):
         key, value = fields[:-1], fields[-1]
         amount = parse_amount(value, scale, left_path, line, amount_column)
         totals["left_rows"] += 1
@@ -242,7 +248,11 @@ def main(argv=None):
     parser.add_argument("--amount", required=True, help="numeric column on the left to sum")
     parser.add_argument("--join", choices=("left", "inner"), default="left", help="join type (default: left)")
     parser.add_argument("--scale", type=int, choices=range(7), default=2, help="decimal places (default: 2)")
-    parser.add_argument("--delimiter", choices=("comma", "tab", "semicolon"), default="comma")
+    parser.add_argument("--delimiter", choices=DELIMITERS, default="comma", help="shared delimiter (default: comma)")
+    parser.add_argument("--encoding", choices=ENCODINGS, default="utf-8", help="shared encoding (default: UTF-8 with optional BOM)")
+    for side in ("left", "right"):
+        parser.add_argument(f"--{side}-delimiter", choices=DELIMITERS, help=f"override delimiter for the {side} file")
+        parser.add_argument(f"--{side}-encoding", choices=ENCODINGS, help=f"override encoding for the {side} file")
     parser.add_argument("--top", type=int, default=10, help="maximum keys to show per finding type (default: 10)")
     parser.add_argument("--json", action="store_true", help="print a JSON report")
     parser.add_argument(
@@ -262,10 +272,14 @@ def main(argv=None):
     if args.top < 0:
         parser.error("--top must be nonnegative")
 
-    delimiter = {"comma": ",", "tab": "\t", "semicolon": ";"}[args.delimiter]
     try:
         totals, findings = audit(
-            args.left, args.right, left_keys, right_keys, args.amount, args.scale, delimiter, join=args.join
+            args.left, args.right, left_keys, right_keys, args.amount, args.scale, DELIMITERS[args.delimiter],
+            join=args.join,
+            left_delimiter=DELIMITERS.get(args.left_delimiter),
+            right_delimiter=DELIMITERS.get(args.right_delimiter),
+            left_encoding=args.left_encoding or args.encoding,
+            right_encoding=args.right_encoding or args.encoding,
         )
     except InputError as exc:
         print(f"joinsum: {exc}", file=sys.stderr)
