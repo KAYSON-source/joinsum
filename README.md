@@ -8,10 +8,10 @@ Joining orders to a customer export can silently count an order twice or drop it
 
 ## Install the command
 
-Download the `.whl` file from the [GitHub release](https://github.com/KAYSON-source/joinsum/releases/tag/v0.3.0) and run these commands in its download directory:
+Download the `.whl` file from the [GitHub release](https://github.com/KAYSON-source/joinsum/releases/tag/v0.4.0) and run these commands in its download directory:
 
 ```sh
-python3 -m pip install ./joinsum-0.3.0-py3-none-any.whl
+python3 -m pip install ./joinsum-0.4.0-py3-none-any.whl
 joinsum --version
 joinsum orders.csv customers.csv --key customer_id --amount amount
 ```
@@ -69,6 +69,14 @@ python3 joinsum.py orders.csv customers.csv \
 - `--fail-on duplicate` checks for duplicated **matches**, including ones with zero financial impact. `--fail-on unmatched` checks for unmatched left rows. Repeat the option to check both.
 - Exit codes are `0` for a completed audit with no requested failures, `1` when a requested condition is found, and `2` for invalid input or usage. JSON amounts are fixed-point strings.
 
+## Hide join keys in a report
+
+```sh
+joinsum orders.csv customers.csv --key customer_id --amount amount --join inner --redact-keys --json
+```
+
+`--redact-keys` hides the values for all components of a join key in duplicate and dropped findings. JSON keeps the `key` field with a value of `null`. Terminal reports display `[redacted]`. Counts, amounts, sample source line numbers, and exit codes still work as usual. The option applies to reports. Input error messages can still include paths and column names.
+
 ## Join files with different export formats
 
 ```sh
@@ -84,7 +92,7 @@ Supported encodings are `utf-8` (default, with optional BOM), `utf-16` (with BOM
 
 JoinSum uses the first row as the header. Keys use exact, case-sensitive text equality, so `001` and `1` remain distinct. Empty key components never match. A left join keeps unmatched left rows once, and an inner join drops them. Amounts are signed decimal numbers such as `-25.00`, with a period as the decimal separator and no currency symbols, grouping separators, or implicit rounding. All calculations use integer arithmetic at the selected scale.
 
-The tool reads both files locally and computes totals from key counts. It keeps unique right-hand keys and duplicate match findings in memory, plus unmatched left keys in inner mode. Reports include sample source line numbers and the displayed join-key values.
+The tool reads both files locally and computes totals from key counts. It keeps unique right-hand keys and duplicate match findings in memory, plus unmatched left keys in inner mode. Reports include sample source line numbers and show join-key values by default.
 
 ## Tests
 

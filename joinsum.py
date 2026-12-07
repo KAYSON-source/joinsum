@@ -8,7 +8,7 @@ import sys
 from collections import Counter
 from dataclasses import dataclass, field
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 AMOUNT = re.compile(r"([+-]?)([0-9]+)(?:\.([0-9]+))?")
 SAMPLE_LIMIT = 5
 DELIMITERS = {"comma": ",", "tab": "\t", "semicolon": ";"}
@@ -154,7 +154,7 @@ def audit(
     return totals, ordered
 
 
-def make_report(totals, findings, scale, top, *, join="left"):
+def make_report(totals, findings, scale, top, *, join="left", redact_keys=False):
     duplicates = [item for item in findings if item.right.count]
     report = {
         "left_rows": totals["left_rows"],
@@ -167,7 +167,7 @@ def make_report(totals, findings, scale, top, *, join="left"):
         report[key] = money(totals[key], scale)
     report["findings"] = [
         {
-            "key": item.key,
+            "key": None if redact_keys else item.key,
             "left_matches": item.left.count,
             "right_matches": item.right.count,
             "extra_rows": item.extra_rows,
@@ -188,7 +188,7 @@ def make_report(totals, findings, scale, top, *, join="left"):
             dropped_left_keys=len(dropped),
             dropped_findings=[
                 {
-                    "key": item.key,
+                    "key": None if redact_keys else item.key,
                     "dropped_rows": item.left.count,
                     "dropped_amount": money(item.net, scale),
                     "absolute_dropped_amount": money(item.absolute, scale),
@@ -198,6 +198,10 @@ def make_report(totals, findings, scale, top, *, join="left"):
             ],
         )
     return report
+
+
+def format_key(key):
+    return "[redacted]" if key is None else json.dumps(key, ensure_ascii=True)
 
 
 def print_report(report):
@@ -219,7 +223,7 @@ def print_report(report):
         shown = len(report["findings"])
         print(f"\nDuplicate match keys: {report['duplicate_match_keys']:,} (showing {shown})")
     for item in report["findings"]:
-        key = json.dumps(item["key"], ensure_ascii=True)
+        key = format_key(item["key"])
         left_lines = ", ".join(map(str, item["left_line_samples"]))
         right_lines = ", ".join(map(str, item["right_line_samples"]))
         print(f"  {key}  +{item['extra_rows']:,} rows  |  {item['net_delta']} net change")
@@ -232,7 +236,7 @@ def print_report(report):
         shown = len(report["dropped_findings"])
         print(f"\nDropped left keys: {report['dropped_left_keys']:,} (showing {shown})")
         for item in report["dropped_findings"]:
-            key = json.dumps(item["key"], ensure_ascii=True)
+            key = format_key(item["key"])
             left_lines = ", ".join(map(str, item["left_line_samples"]))
             print(f"  {key}  -{item['dropped_rows']:,} rows  |  {item['dropped_amount']} removed")
             print(f"    Left lines: {left_lines}")
@@ -255,6 +259,7 @@ def main(argv=None):
         parser.add_argument(f"--{side}-encoding", choices=ENCODINGS, help=f"override encoding for the {side} file")
     parser.add_argument("--top", type=int, default=10, help="maximum keys to show per finding type (default: 10)")
     parser.add_argument("--json", action="store_true", help="print a JSON report")
+    parser.add_argument("--redact-keys", action="store_true", help="hide join-key values in the report")
     parser.add_argument(
         "--fail-on", action="append", choices=("duplicate", "unmatched"), default=[],
         help="exit 1 after reporting the named condition; may be repeated",
@@ -285,7 +290,7 @@ def main(argv=None):
         print(f"joinsum: {exc}", file=sys.stderr)
         return 2
 
-    report = make_report(totals, findings, args.scale, args.top, join=args.join)
+    report = make_report(totals, findings, args.scale, args.top, join=args.join, redact_keys=args.redact_keys)
     if args.json:
         print(json.dumps(report, indent=2))
     else:

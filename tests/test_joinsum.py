@@ -135,6 +135,32 @@ class AuditTests(unittest.TestCase):
         self.assertIn(str(self.right), result.stderr)
         self.assertIn("cannot decode file as utf-8", result.stderr)
 
+    def test_cli_redacts_composite_keys_in_json_and_terminal(self):
+        self.left.write_text("id,site,amount\ncustomer-secret,site-secret,3\nmissing-secret,other-secret,4\n")
+        self.right.write_text("id,site\ncustomer-secret,site-secret\ncustomer-secret,site-secret\n")
+        command = [
+            sys.executable, str(ROOT / "joinsum.py"), str(self.left), str(self.right),
+            "--key", "id", "--key", "site", "--amount", "amount",
+            "--join", "inner", "--fail-on", "duplicate",
+        ]
+        original = subprocess.run([*command, "--json"], capture_output=True, text=True)
+        redacted = subprocess.run([*command, "--redact-keys", "--json"], capture_output=True, text=True)
+        terminal = subprocess.run([*command, "--redact-keys"], capture_output=True, text=True)
+        for result in (original, redacted, terminal):
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stderr, "")
+        self.assertNotIn("-secret", redacted.stdout)
+        self.assertNotIn("-secret", terminal.stdout)
+        self.assertEqual(terminal.stdout.count("[redacted]"), 2)
+        self.assertIn("Right lines: 2, 3", terminal.stdout)
+        self.assertIn("Left lines: 3", terminal.stdout)
+        expected = json.loads(original.stdout)
+        self.assertEqual(expected["findings"][0]["key"], ["customer-secret", "site-secret"])
+        self.assertEqual(expected["dropped_findings"][0]["key"], ["missing-secret", "other-secret"])
+        expected["findings"][0]["key"] = None
+        expected["dropped_findings"][0]["key"] = None
+        self.assertEqual(json.loads(redacted.stdout), expected)
+
     def test_exact_large_decimal(self):
         self.assertEqual(parse_amount("999999999999999999999999999999.01", 2, "", 1, ""),
                          99999999999999999999999999999901)
