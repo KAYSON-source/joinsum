@@ -6,10 +6,10 @@ JoinSum 检查 CSV 左连接或内连接是否会重复计入金额或丢弃记�
 
 ## 安装命令
 
-从 [GitHub 发布页](https://github.com/KAYSON-source/joinsum/releases/tag/v0.4.0) 下载 `.whl` 文件，在下载目录运行以下命令。安装后可以在任意目录运行 `joinsum`。
+从 [GitHub 发布页](https://github.com/KAYSON-source/joinsum/releases/tag/v0.5.0) 下载 `.whl` 文件，在下载目录运行以下命令。安装后可以在任意目录运行 `joinsum`。
 
 ```sh
-python3 -m pip install ./joinsum-0.4.0-py3-none-any.whl
+python3 -m pip install ./joinsum-0.5.0-py3-none-any.whl
 joinsum --version
 joinsum orders.csv customers.csv --key customer_id --amount amount
 ```
@@ -49,6 +49,14 @@ python3 joinsum.py 订单.csv 客户.csv --left-key 客户编号 --right-key 编
 - 关联值按原文匹配，保留前导零、空格和大小写。空键不匹配。默认左连接保留未匹配的左表行，内连接丢弃这些行。
 - 金额以点号作为小数分隔符，不含货币符号和千位分隔符。默认最多两位小数，可用 `--scale` 改为 0–6 位。
 - 文件在本地读取，报告默认显示部分关联键值和行号。内存占用随右表唯一键和匹配问题数量增长，内连接还会记录未匹配的左表键。
+
+## 在自动对账中设置金额阈值
+
+```sh
+joinsum 订单.csv 客户.csv --key 客户编号 --amount 实付金额 --join inner --max-absolute-impact 25.00 --json
+```
+
+JoinSum 会累加每笔重复计入金额的绝对值。内连接还会计入丢弃金额的绝对值。例如，多计 10.00、少计 10.00 时，净变化为零，累计影响金额为 20.00。累计影响金额超过阈值时，命令会先输出报告，再以状态码 1 退出。刚好等于阈值时通过此项检查。阈值的小数位数受 `--scale` 限制，也可与 `--fail-on` 一起使用。
 
 ## 隐藏报告中的关联键
 

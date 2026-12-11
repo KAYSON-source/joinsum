@@ -161,6 +161,45 @@ class AuditTests(unittest.TestCase):
         expected["dropped_findings"][0]["key"] = None
         self.assertEqual(json.loads(redacted.stdout), expected)
 
+    def test_cli_impact_limit_includes_only_amounts_changed_by_the_join(self):
+        self.left.write_text("id,amount\nA,10\nB,10\n")
+        self.right.write_text("id\nA\nA\n")
+        command = [
+            sys.executable, str(ROOT / "joinsum.py"), str(self.left), str(self.right),
+            "--key", "id", "--amount", "amount", "--json", "--top", "0",
+        ]
+        for join, limit, code, delta in (
+            ("inner", "19.99", 1, "0.00"),
+            ("inner", "20.00", 0, "0.00"),
+            ("left", "10.00", 0, "10.00"),
+            ("left", "0", 1, "10.00"),
+        ):
+            with self.subTest(join=join, limit=limit):
+                result = subprocess.run(
+                    [*command, "--join", join, "--max-absolute-impact", limit],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, code)
+                self.assertEqual(json.loads(result.stdout)["net_delta"], delta)
+                if code:
+                    self.assertIn("exceeds limit", result.stderr)
+                else:
+                    self.assertEqual(result.stderr, "")
+
+    def test_cli_rejects_invalid_limit_before_reading_files(self):
+        command = [
+            sys.executable, str(ROOT / "joinsum.py"), str(self.left), str(self.right),
+            "--key", "id", "--amount", "amount", "--scale", "1",
+        ]
+        for limit in ("-1", "1.01", "NaN"):
+            with self.subTest(limit=limit):
+                result = subprocess.run(
+                    [*command, "--max-absolute-impact", limit], capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("--max-absolute-impact expects a nonnegative decimal", result.stderr)
+
     def test_exact_large_decimal(self):
         self.assertEqual(parse_amount("999999999999999999999999999999.01", 2, "", 1, ""),
                          99999999999999999999999999999901)

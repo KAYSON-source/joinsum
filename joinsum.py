@@ -8,7 +8,7 @@ import sys
 from collections import Counter
 from dataclasses import dataclass, field
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 AMOUNT = re.compile(r"([+-]?)([0-9]+)(?:\.([0-9]+))?")
 SAMPLE_LIMIT = 5
 DELIMITERS = {"comma": ",", "tab": "\t", "semicolon": ";"}
@@ -77,7 +77,7 @@ def read_csv(path, required, delimiter, encoding="utf-8"):
         raise InputError(f"{str(path)!r}: {exc}") from exc
 
 
-def parse_amount(value, scale, path, line, column):
+def decimal_units(value, scale):
     match = AMOUNT.fullmatch(value.strip())
     if match:
         sign, whole, fraction = match.groups()
@@ -85,6 +85,13 @@ def parse_amount(value, scale, path, line, column):
         if len(whole) <= 30 and len(fraction) <= scale:
             units = int(whole + fraction.ljust(scale, "0"))
             return -units if sign == "-" else units
+    return None
+
+
+def parse_amount(value, scale, path, line, column):
+    units = decimal_units(value, scale)
+    if units is not None:
+        return units
     raise InputError(
         f"{str(path)!r}:{line}: {column!r} expects a decimal with up to "
         f"30 integer digits and {scale} fractional digits"
@@ -264,6 +271,10 @@ def main(argv=None):
         "--fail-on", action="append", choices=("duplicate", "unmatched"), default=[],
         help="exit 1 after reporting the named condition; may be repeated",
     )
+    parser.add_argument(
+        "--max-absolute-impact", metavar="AMOUNT",
+        help="exit 1 if the sum of absolute duplicated and dropped amounts exceeds AMOUNT",
+    )
     parser.add_argument("--version", action="version", version=f"JoinSum {VERSION}")
     args = parser.parse_args(argv)
 
@@ -276,6 +287,14 @@ def main(argv=None):
         parser.error("each join column must appear once per side")
     if args.top < 0:
         parser.error("--top must be nonnegative")
+    impact_limit = None
+    if args.max_absolute_impact is not None:
+        impact_limit = decimal_units(args.max_absolute_impact, args.scale)
+        if impact_limit is None or impact_limit < 0:
+            parser.error(
+                "--max-absolute-impact expects a nonnegative decimal with up to "
+                f"30 integer digits and {args.scale} fractional digits"
+            )
 
     try:
         totals, findings = audit(
@@ -295,6 +314,14 @@ def main(argv=None):
         print(json.dumps(report, indent=2))
     else:
         print_report(report)
+    absolute_impact = totals["absolute_duplicated_amount"] + totals["absolute_dropped_left_amount"]
+    if impact_limit is not None and absolute_impact > impact_limit:
+        print(
+            f"joinsum: absolute impact {money(absolute_impact, args.scale)} "
+            f"exceeds limit {money(impact_limit, args.scale)}",
+            file=sys.stderr,
+        )
+        return 1
     return int(
         ("duplicate" in args.fail_on and report["duplicate_match_keys"] > 0)
         or ("unmatched" in args.fail_on and totals["unmatched_left_rows"] > 0)

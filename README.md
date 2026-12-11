@@ -8,10 +8,10 @@ Joining orders to a customer export can silently count an order twice or drop it
 
 ## Install the command
 
-Download the `.whl` file from the [GitHub release](https://github.com/KAYSON-source/joinsum/releases/tag/v0.4.0) and run these commands in its download directory:
+Download the `.whl` file from the [GitHub release](https://github.com/KAYSON-source/joinsum/releases/tag/v0.5.0) and run these commands in its download directory:
 
 ```sh
-python3 -m pip install ./joinsum-0.4.0-py3-none-any.whl
+python3 -m pip install ./joinsum-0.5.0-py3-none-any.whl
 joinsum --version
 joinsum orders.csv customers.csv --key customer_id --amount amount
 ```
@@ -68,6 +68,14 @@ python3 joinsum.py orders.csv customers.csv \
 - Use `--top N` to control how many duplicate keys and how many dropped keys are shown. Each list is ranked by absolute amount affected, then by affected row count. The report samples up to five starting file lines per side and key.
 - `--fail-on duplicate` checks for duplicated **matches**, including ones with zero financial impact. `--fail-on unmatched` checks for unmatched left rows. Repeat the option to check both.
 - Exit codes are `0` for a completed audit with no requested failures, `1` when a requested condition is found, and `2` for invalid input or usage. JSON amounts are fixed-point strings.
+
+## Set an amount limit for CI
+
+```sh
+joinsum orders.csv customers.csv --key customer_id --amount amount --join inner --max-absolute-impact 25.00 --json
+```
+
+JoinSum sums the absolute values of duplicated amounts and, for an inner join, dropped amounts. For example, duplicating 10.00 and dropping 10.00 gives an impact of 20.00 and a net change of zero. An impact above the limit exits with code 1 after printing the report. An impact equal to the limit passes this check. Use the same decimal precision as `--scale`. You can combine the limit with `--fail-on` to check row-level conditions too.
 
 ## Hide join keys in a report
 
